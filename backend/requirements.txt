@@ -1,0 +1,21 @@
+# Web framework and ASGI server
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+
+# YouTube live stream URL resolution
+yt-dlp>=2024.12.0
+
+# Image handling (headless variant — no GUI dependencies)
+opencv-python-headless>=4.10.0
+
+# Gemini vision API
+google-genai>=0.8.0
+
+# Background job scheduling
+apscheduler>=3.10.0
+
+# Settings loaded from .env file
+pydantic-settings>=2.5.0
+
+# Multipart form support (needed for FastAPI file responses)
+python-multipart>=0.0.12
