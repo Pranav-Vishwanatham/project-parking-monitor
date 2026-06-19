@@ -141,11 +141,13 @@ snapshots are pruned past `MAX_SNAPSHOTS`.
 The JPEG is sent to **Gemini 2.5 Flash** using the `google-genai` SDK with a
 **structured JSON response schema** so the model must return exactly
 `{total_spaces, occupied_spaces, available_spaces, confidence, notes, spaces[]}`.
-`temperature=0.0` makes counts repeatable and `thinking_budget=2048` gives the
-model enough reasoning to avoid inventing empty spaces on busy streets (see
-[Issue 9](#9-model-over-reported-available-spaces) for the tuning story). The
-server then **validates the arithmetic** and recomputes `available` and
-`occupancy` rather than trusting the model's math.
+The prompt uses a **capacity-first** method: the model first counts every
+parking position (occupied + empty) to get `total_spaces`, then counts how many
+are occupied, and `available` is derived as `total − occupied`. `temperature=0.0`
+makes counts repeatable and `thinking_budget=2048` gives it room to scan each
+curb row-by-row (see [Issue 9](#9-tuning-the-detector-for-believable-counts) for
+the full tuning story). The server then **validates the arithmetic** and
+recomputes `available` and `occupancy` rather than trusting the model's math.
 
 ### 4. Database — `backend/app/db.py`
 
@@ -380,7 +382,7 @@ for a capture loop.
 default. Parking counting doesn't benefit from it but paid the full cost.
 **Fix:** Set `thinking_config=ThinkingConfig(thinking_budget=0)` in
 `detector.py`. Latency dropped from ~4 min to ~5 s with identical output.
-_(Later partially reversed for accuracy — see [Issue 9](#9-model-over-reported-available-spaces).)_
+_(Later raised back to 2048 for counting accuracy — see [Issue 9](#9-tuning-the-detector-for-believable-counts).)_
 
 ### 8. Vite scaffold failed on the installed Node
 
@@ -390,29 +392,43 @@ _(Later partially reversed for accuracy — see [Issue 9](#9-model-over-reported
 **Fix:** Scaffold with `npm create vite@5` (supports Node ≥ 18). The ESLint
 engine warnings that follow are harmless.
 
-### 9. Model over-reported available spaces
+### 9. Tuning the detector for believable counts
 
-**Symptom:** On a visibly full street the dashboard still showed 2 available
-spaces. The frontend was correct — it displays exactly what `/api/current`
-returns — so the miscount was happening at detection time.
-**Cause:** Two settings worked against accuracy on a cluttered, angled street
-scene: `thinking_budget=0` (disabled from [Issue 7](#7-gemini-took-4-minutes-per-frame)
-for speed) left no room for careful counting, and the prompt told the model to
-count "implied" spaces, so it invented car-sized gaps between parked cars.
-**Fix (in `detector.py`), and the trade-offs measured:**
+This one took three iterations, and the back-and-forth is the lesson.
 
-- **Prompt rewrite** — stop counting "implied" spaces; bias ambiguous or
-  partially occluded spots toward _occupied_ rather than _available_.
-- **`thinking_budget` 0 → 2048** — with reasoning re-enabled the total count
-  stabilized (~29–35 instead of swinging 35–40) and `available` dropped toward
-  0–1. Cost: latency rose from ~5 s back to ~12 s per frame.
-- **`temperature` 0.1 → 0.0** — made the output **repeatable** run-to-run.
+**Symptom 1 — over-reporting.** On a visibly full street the dashboard showed 2
+available spaces. The frontend was correct (it shows exactly what `/api/current`
+returns), so the miscount was at detection time. The original prompt defined
+`total_spaces` as spaces "marked **or implied**" and told the model to "skip
+ambiguous ones" — so it invented car-sized gaps between parked cars.
 
-**Honest outcome:** these changes _reduced_ the over-reporting and made counts
-deterministic, but did **not** guarantee an exact zero. Counting unmarked curb
-parking on a live street is inherently approximate — the model genuinely reads
-the occasional gap as parkable. The remaining uncertainty is better surfaced
-(e.g. showing the `confidence` value in the UI) than tuned away.
+**Over-correction.** The first fix biased the prompt the other way: don't count
+"implied" spaces, push ambiguous/occluded spots toward _occupied_. That fixed
+the full-street case but **over-shot** — on emptier frames `available` got pinned
+at a near-constant 2 while `total_spaces` drifted 20–30. The conservative rules
+were squeezing availability down to only the unmistakably-empty bays.
+
+**Final approach — neutral & capacity-first.** The bias was the problem in both
+directions, so the prompt was rewritten to be even-handed:
+
+- **Count capacity first.** The model counts every position (occupied + empty)
+  to get `total_spaces`, then counts occupied; `available = total − occupied`.
+  Anchoring on capacity (instead of summing two separately-guessed numbers)
+  reduces the frame-to-frame jitter in `total`.
+- **Decision rules, not skipping.** Partially-occluded-but-parked → occupied;
+  visible empty car-sized spot → available; distant blurry region → estimate and
+  note it, don't drop it; ignore moving/intersection traffic.
+- **`thinking_budget` 0 → 2048** so it can scan each curb row-by-row (latency
+  ~5 s → ~12 s per frame), and **`temperature` 0.1 → 0.0** for repeatable counts.
+
+**Honest outcome:** counts now track the actual frame in both directions instead
+of being pinned, and are deterministic per frame. Two limits remain and are _not_
+prompt-fixable: (1) the **far field** — on an oblique view, distant cars shrink
+below what Gemini's internal image downsampling can resolve, so `total` under-
+counts deep blocks; only **region tiling** (separate calls per crop) addresses
+that. (2) Without a predefined parking layout, "capacity" is still the model's
+per-frame estimate, so `total` can vary across frames. A fixed/known capacity or
+marked zones would be the robust fix.
 
 ---
 

@@ -30,7 +30,10 @@ def _resolve_stream_url(youtube_url: str) -> str:
     (stream offline, geo-blocked, private, etc.).
     """
     ydl_opts = {
-        "format": "best[ext=mp4]/best",  # mp4 is most compatible with ffmpeg
+        # Prefer the highest-resolution rendition so distant parked cars stay
+        # legible. We only grab a single frame, so a video-only stream is fine
+        # (no audio needed). Fall back to the muxed mp4, then anything usable.
+        "format": "bestvideo[ext=mp4]/best[ext=mp4]/best",
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,

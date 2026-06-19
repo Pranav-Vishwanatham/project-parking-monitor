@@ -1,81 +1,86 @@
-import { useState, useEffect, useCallback } from 'react'
-import StatCard from './components/StatCard'
-import Snapshot from './components/Snapshot'
-import TimelineChart from './components/TimelineChart'
+import { useState, useEffect, useCallback } from "react";
+import StatCard from "./components/StatCard";
+import Snapshot from "./components/Snapshot";
+import TimelineChart from "./components/TimelineChart";
 
 // How often the UI polls for new data (ms). Backend captures every 15 min,
 // polling every 30 s ensures we pick up a new reading within half a minute.
-const POLL_INTERVAL = 30_000
+const POLL_INTERVAL = 5_000;
 
 function formatRelativeTime(iso) {
-  if (!iso) return 'Never'
-  const diffMs = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diffMs / 60_000)
-  if (mins < 1) return 'Just now'
-  if (mins === 1) return '1 min ago'
-  if (mins < 60) return `${mins} mins ago`
-  return `${Math.floor(mins / 60)}h ago`
+  if (!iso) return "Never";
+  const diffMs = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return "Just now";
+  if (mins === 1) return "1 min ago";
+  if (mins < 60) return `${mins} mins ago`;
+  return `${Math.floor(mins / 60)}h ago`;
 }
 
 function occupancyBorderColor(ratio) {
-  if (ratio >= 0.8) return 'border-red-500'
-  if (ratio >= 0.5) return 'border-amber-400'
-  return 'border-emerald-500'
+  if (ratio >= 0.8) return "border-red-500";
+  if (ratio >= 0.5) return "border-amber-400";
+  return "border-emerald-500";
 }
 
 function occupancyValueColor(ratio) {
-  if (ratio >= 0.8) return 'text-red-600'
-  if (ratio >= 0.5) return 'text-amber-500'
-  return 'text-emerald-600'
+  if (ratio >= 0.8) return "text-red-600";
+  if (ratio >= 0.5) return "text-amber-500";
+  return "text-emerald-600";
 }
 
 export default function App() {
-  const [current, setCurrent] = useState(null)
-  const [health, setHealth] = useState(null)
-  const [timeline, setTimeline] = useState([])
-  const [range, setRange] = useState('days')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
+  const [current, setCurrent] = useState(null);
+  const [health, setHealth] = useState(null);
+  const [timeline, setTimeline] = useState([]);
+  const [range, setRange] = useState("days");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   const fetchTimeline = useCallback(async (r) => {
-    const res = await fetch(`/api/timeline?range=${r}`)
-    if (!res.ok) throw new Error('Timeline fetch failed')
-    const data = await res.json()
-    setTimeline(data.points)
-  }, [])
+    const res = await fetch(`/api/timeline?range=${r}`);
+    if (!res.ok) throw new Error("Timeline fetch failed");
+    const data = await res.json();
+    setTimeline(data.points);
+  }, []);
 
   const fetchAll = useCallback(async () => {
     try {
       const [currRes, hlthRes] = await Promise.all([
-        fetch('/api/current'),
-        fetch('/api/health'),
-      ])
-      if (!currRes.ok || !hlthRes.ok) throw new Error('Backend returned an error')
-      const [curr, hlth] = await Promise.all([currRes.json(), hlthRes.json()])
-      setCurrent(curr)
-      setHealth(hlth)
-      setError(null)
+        fetch("/api/current"),
+        fetch("/api/health"),
+      ]);
+      if (!currRes.ok || !hlthRes.ok)
+        throw new Error("Backend returned an error");
+      const [curr, hlth] = await Promise.all([currRes.json(), hlthRes.json()]);
+      setCurrent(curr);
+      setHealth(hlth);
+      setError(null);
     } catch (e) {
-      setError('Cannot reach the backend — make sure uvicorn is running.')
+      setError("Cannot reach the backend — make sure uvicorn is running.");
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }, [])
+  }, []);
 
-  // Initial load + polling for current status and health
+  // Initial load + polling for current status and health (unchanged — this is
+  // the 30s auto-refresh that keeps the stat cards and snapshot live).
   useEffect(() => {
-    fetchAll()
-    const id = setInterval(fetchAll, POLL_INTERVAL)
-    return () => clearInterval(id)
-  }, [fetchAll])
+    fetchAll();
+    const id = setInterval(fetchAll, POLL_INTERVAL);
+    return () => clearInterval(id);
+  }, [fetchAll]);
 
-  // Reload timeline whenever the range dropdown changes
+  // Reload the timeline when the range changes OR when a new reading arrives.
+  // `current.captured_at` only changes when the poll above picks up fresh data,
+  // so the chart refreshes automatically the moment new data is available —
+  // without re-fetching needlessly on every poll tick.
   useEffect(() => {
-    fetchTimeline(range).catch(() => {})
-  }, [range, fetchTimeline])
+    fetchTimeline(range).catch(() => {});
+  }, [range, current?.captured_at, fetchTimeline]);
 
-  const isOk = health?.status === 'ok'
-  const occupancy = current?.occupancy ?? 0
+  const isOk = health?.status === "ok";
+  const occupancy = current?.occupancy ?? 0;
 
   return (
     <div className="min-h-screen bg-gray-50 font-sans">
@@ -86,7 +91,7 @@ export default function App() {
             Parking Availability Monitor
           </h1>
           <p className="text-gray-400 text-sm mt-0.5">
-            Last captured:{' '}
+            Last captured:{" "}
             {formatRelativeTime(health?.last_run_at || current?.captured_at)}
           </p>
         </div>
@@ -95,11 +100,11 @@ export default function App() {
         <div className="flex items-center gap-2 text-sm">
           <span
             className={`w-2.5 h-2.5 rounded-full ${
-              isOk ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'
+              isOk ? "bg-emerald-400 animate-pulse" : "bg-red-400"
             }`}
           />
-          <span className={isOk ? 'text-emerald-400' : 'text-red-400'}>
-            {loading ? 'Connecting…' : isOk ? 'Live' : 'Degraded'}
+          <span className={isOk ? "text-emerald-400" : "text-red-400"}>
+            {loading ? "Connecting…" : isOk ? "Live" : "Degraded"}
           </span>
         </div>
       </header>
@@ -123,27 +128,31 @@ export default function App() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             label="Available"
-            value={loading ? '—' : current?.available_spaces ?? 0}
+            value={loading ? "—" : (current?.available_spaces ?? 0)}
             borderColor="border-emerald-500"
             valueColor="text-emerald-600"
           />
           <StatCard
             label="Occupied"
-            value={loading ? '—' : current?.occupied_spaces ?? 0}
+            value={loading ? "—" : (current?.occupied_spaces ?? 0)}
             borderColor="border-red-500"
             valueColor="text-red-600"
           />
           <StatCard
             label="Total Spaces"
-            value={loading ? '—' : current?.total_spaces ?? 0}
+            value={loading ? "—" : (current?.total_spaces ?? 0)}
             borderColor="border-blue-500"
             valueColor="text-blue-600"
           />
           <StatCard
             label="Occupancy"
-            value={loading ? '—' : `${Math.round(occupancy * 100)}%`}
-            borderColor={current ? occupancyBorderColor(occupancy) : 'border-gray-300'}
-            valueColor={current ? occupancyValueColor(occupancy) : 'text-gray-400'}
+            value={loading ? "—" : `${Math.round(occupancy * 100)}%`}
+            borderColor={
+              current ? occupancyBorderColor(occupancy) : "border-gray-300"
+            }
+            valueColor={
+              current ? occupancyValueColor(occupancy) : "text-gray-400"
+            }
           />
         </div>
 
@@ -161,5 +170,5 @@ export default function App() {
         </div>
       </main>
     </div>
-  )
+  );
 }

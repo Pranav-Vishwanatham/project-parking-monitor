@@ -50,29 +50,38 @@ class _ParkingAnalysis(BaseModel):
 
 
 # Prompt that tells the model exactly what to count and how to encode it.
-_ANALYSIS_PROMPT = """You are a parking occupancy analysis expert.
+_ANALYSIS_PROMPT = """You are a parking occupancy analyst examining a single street-camera frame.
 
 Analyse the image and return ONLY valid JSON with these fields:
-- total_spaces: integer — total parking spaces you can clearly identify (see rules).
-- occupied_spaces: integer — spaces with a vehicle present.
-- available_spaces: integer — genuinely empty spaces. MUST equal total_spaces - occupied_spaces.
+- total_spaces: integer — the street's parking CAPACITY: every parking position
+  in view, occupied and empty counted together.
+- occupied_spaces: integer — how many of those positions hold a parked vehicle.
+- available_spaces: integer — empty positions = total_spaces - occupied_spaces.
 - confidence: float 0.0–1.0 — how clearly you can see the spaces (1.0 = crystal clear).
 - notes: string — mention camera angle, lighting, obstructions, or anything limiting accuracy.
 - spaces: list of {id, status} — per-space breakdown if the layout is clear; empty list if not.
 
-Rules:
-1. available_spaces + occupied_spaces MUST equal total_spaces.
-2. Count a space as AVAILABLE only when you can see a clear, distinct empty
-   parking spot large enough for a vehicle (a visible gap at the curb or an
-   empty marked bay). Do NOT invent or estimate "implied" spaces in the gaps
-   between parked cars — the normal spacing between bumpers is NOT an open space.
-3. When a space is ambiguous or partially occluded, count it as OCCUPIED, not
-   available. It is better to under-report availability than to over-report it.
-4. Partial vehicles that clearly occupy a space count as occupied.
-5. For dense street/curb parking, total_spaces should essentially equal the
-   number of parked vehicles plus only the clearly empty, car-sized gaps.
-6. If you truly cannot determine counts (night, blurry, no parking), return
-   zeros and explain in notes.
+Method — work through the frame systematically before answering:
+1. Identify each curb or row where cars park (e.g. left side, right side, central bays).
+2. FIRST count CAPACITY (total_spaces). For each row, scan from nearest the
+   camera to farthest and count every parking position — occupied AND empty
+   together. This is the physical capacity of the street and should stay roughly
+   the same from frame to frame, regardless of how full it is right now.
+3. THEN count occupied_spaces: how many of those positions hold a parked vehicle.
+4. available_spaces = total_spaces - occupied_spaces. Do NOT count empty and
+   occupied separately and add them up — anchor everything on the capacity you
+   counted in step 2.
+5. Decision rules — never silently skip a position you can see:
+   - A vehicle that is partially visible or partially occluded but clearly
+     parked → count the position as OCCUPIED.
+   - A position you can see is empty and car-sized → it counts toward capacity
+     and is AVAILABLE.
+   - A distant region too blurry to resolve individual positions → give your best
+     estimate for that region's capacity and note it; do not drop it from total_spaces.
+   - Ignore vehicles driving in traffic lanes or stopped at intersections; count
+     only vehicles actually parked in parking spaces.
+6. If you genuinely cannot determine counts (night, blur, no parking visible),
+   return zeros and explain why in notes.
 """
 
 
@@ -115,10 +124,10 @@ def analyze_frame(image_bytes: bytes) -> Optional[DetectionResult]:
                 # Zero temperature for deterministic counting; we don't want
                 # the model to "creatively" vary its space counts between runs.
                 temperature=0.0,
-                # Give the model a generous thinking budget. Counting cars in a
-                # cluttered/angled street scene benefits from careful reasoning
-                # to avoid inventing "implied" empty spaces between cars. Higher
-                # budgets improve counting accuracy at the cost of a few extra
+                # Give the model a generous thinking budget. The prompt asks it
+                # to scan each curb row-by-row and tally occupied vs. available
+                # spaces; that systematic counting needs reasoning headroom.
+                # Higher budgets improve accuracy at the cost of a few extra
                 # seconds of latency per capture cycle.
                 thinking_config=types.ThinkingConfig(thinking_budget=2048),
             ),
